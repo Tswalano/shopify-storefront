@@ -228,6 +228,215 @@ import { ShopifyProvider } from '@shopify/hydrogen-react'
 
 ---
 
+## Switching from Mock Data to Real Shopify Data
+
+The app ships with static demo products in `src/lib/mockData.js`. Swapping to live data is a file-by-file replacement — nothing else in the app needs to change.
+
+### 1. Create the Shopify client
+
+Create `src/lib/shopify.js` as shown in Step 5 above. This single file handles all API communication.
+
+### 2. Replace data calls page by page
+
+Each page currently imports from `mockData.js`. Replace those imports with async calls to `shopify.js`.
+
+---
+
+#### `src/pages/Products.jsx` and `src/pages/Collections.jsx`
+
+**Before (mock):**
+```js
+import { products, getCollectionByHandle, collections } from '../lib/mockData'
+```
+
+**After (live):**
+```js
+import { useState, useEffect } from 'react'
+import { storefront } from '../lib/shopify'
+
+const PRODUCTS_QUERY = `
+  query Products($first: Int!, $query: String) {
+    products(first: $first, query: $query) {
+      edges {
+        node {
+          id handle title
+          images(first: 3) { edges { node { url } } }
+          priceRange { minVariantPrice { amount } }
+          compareAtPriceRange { minVariantCompareAtPrice { amount } }
+          variants(first: 10) {
+            edges { node { id title availableForSale price { amount } compareAtPrice { amount } } }
+          }
+        }
+      }
+    }
+  }
+`
+
+// Inside the component:
+const [products, setProducts] = useState([])
+useEffect(() => {
+  storefront(PRODUCTS_QUERY, { first: 24 }).then(data => {
+    setProducts(data.products.edges.map(e => e.node))
+  })
+}, [])
+```
+
+---
+
+#### `src/pages/ProductDetail.jsx`
+
+**Before (mock):**
+```js
+import { getProductByHandle } from '../lib/mockData'
+const product = getProductByHandle(handle)
+```
+
+**After (live):**
+```js
+import { storefront } from '../lib/shopify'
+
+const PRODUCT_QUERY = `
+  query Product($handle: String!) {
+    productByHandle(handle: $handle) {
+      id handle title description
+      images(first: 5) { edges { node { url } } }
+      variants(first: 10) {
+        edges {
+          node {
+            id title availableForSale
+            price { amount }
+            compareAtPrice { amount }
+          }
+        }
+      }
+      tags
+      collections(first: 1) { edges { node { handle title } } }
+    }
+  }
+`
+
+// Inside the component (replace the synchronous lookup):
+const [product, setProduct] = useState(null)
+useEffect(() => {
+  storefront(PRODUCT_QUERY, { handle }).then(data => {
+    setProduct(data.productByHandle)
+  })
+}, [handle])
+```
+
+---
+
+#### `src/pages/Home.jsx` — Featured products
+
+**Before (mock):**
+```js
+import { getFeaturedProducts, collections } from '../lib/mockData'
+const featured = getFeaturedProducts()
+```
+
+**After (live):**
+```js
+// Shopify uses tags or metafields to mark featured products.
+// Query with a tag filter:
+storefront(PRODUCTS_QUERY, { first: 4, query: 'tag:featured' })
+  .then(data => setFeatured(data.products.edges.map(e => e.node)))
+
+// For collections on the home page:
+const COLLECTIONS_QUERY = `
+  query Collections($first: Int!) {
+    collections(first: $first) {
+      edges {
+        node {
+          id handle title description
+          image { url }
+          products(first: 1) { edges { node { id } } }
+        }
+      }
+    }
+  }
+`
+storefront(COLLECTIONS_QUERY, { first: 3 })
+  .then(data => setCollections(data.collections.edges.map(e => e.node)))
+```
+
+---
+
+#### `src/pages/Cart.jsx` — Enable real checkout
+
+**Before (mock):**
+```js
+onClick={() => alert('Connect your Shopify store to enable checkout.')}
+```
+
+**After (live):**
+```js
+import { createCheckout } from '../lib/shopify'
+
+async function handleCheckout() {
+  const lineItems = items.map(item => ({
+    variantId: btoa(`gid://shopify/ProductVariant/${item.variantId}`),
+    quantity: item.quantity,
+  }))
+  const checkout = await createCheckout(lineItems)
+  window.location.href = checkout.webUrl
+}
+```
+
+> **Note on variant IDs:** The Storefront API returns global IDs like `gid://shopify/ProductVariant/123`. When building `lineItems` for checkout, use the full GID — no need to encode manually if you store the raw value from the API response.
+
+---
+
+### 3. Remove mockData.js (once all pages are migrated)
+
+Once every page is fetching live data, `src/lib/mockData.js` can be deleted — with one exception:
+
+```js
+// Keep this helper in src/lib/shopify.js or a shared utils file:
+export function formatPrice(amount) {
+  return new Intl.NumberFormat('en-ZA', {
+    style: 'currency',
+    currency: 'ZAR',
+  }).format(parseFloat(amount))
+}
+```
+
+---
+
+### 4. Handle loading and error states
+
+Once data is async, add loading and error states to each page:
+
+```jsx
+const [products, setProducts] = useState([])
+const [loading, setLoading] = useState(true)
+const [error, setError] = useState(null)
+
+useEffect(() => {
+  storefront(PRODUCTS_QUERY, { first: 24 })
+    .then(data => setProducts(data.products.edges.map(e => e.node)))
+    .catch(err => setError(err.message))
+    .finally(() => setLoading(false))
+}, [])
+
+if (loading) return <div className="loading">Loading products…</div>
+if (error)   return <div className="empty-state">Error: {error}</div>
+```
+
+---
+
+### Migration Checklist
+
+| File | Mock import to replace | Live query needed |
+|---|---|---|
+| `pages/Home.jsx` | `getFeaturedProducts`, `collections` | Products (tag filter) + Collections |
+| `pages/Products.jsx` | `products`, `collections` | Products + Collections |
+| `pages/ProductDetail.jsx` | `getProductByHandle` | Product by handle |
+| `pages/Collections.jsx` | `collections` | Collections |
+| `pages/Cart.jsx` | `alert()` checkout stub | `createCheckout` mutation |
+| `components/ProductCard.jsx` | `formatPrice` | Move helper to `shopify.js` |
+
+---
+
 ## Project Structure
 
 ```
