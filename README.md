@@ -269,15 +269,3 @@ npm run dev      # Start development server (localhost:5173)
 npm run build    # Production build → dist/
 npm run preview  # Preview production build locally
 ```
-
----
-
-## Store Details
-
-**Address:** 33787 Rufiji Rivers Cres, Etwatwa, Benoni, 1519  
-**Phone:** +27 61 726 2421  
-**Email:** hello@novastore.co.za
-
----
-
-*Developed by [Tswalano Inc.](https://tswalano.co.za)*
